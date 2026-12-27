@@ -1522,14 +1522,24 @@ impl AiHub {
         spend_gate: Option<Arc<rebuild::ledger::SpendGate>>,
     ) -> Result<ApiConversation, ToolError> {
         use craft_anything_engine::Toolset;
+        // A fresh extraction starts without an old transcript, but a model setup failure must
+        // not delete it. Build the model first, then clear it before creating the conversation.
+        let slot = self.build_model(entry)?;
+        if let Some(path) = &transcript {
+            crate::fsio::present(std::fs::remove_file(path), "Removing the extract transcript file");
+        }
         let cfg = LoopConfig { beginner, transcript, deep: true, spend_gate, ..LoopConfig::default() };
-        self.start_loop(entry, &[Toolset::Core, Toolset::Build, Toolset::Formats], cfg)
+        self.start_loop_with_slot(slot, &[Toolset::Core, Toolset::Build, Toolset::Formats], cfg)
     }
 
     /// Start one loop with these toolsets and `cfg`, which keeps its transcript and resumes it only
     /// in its mode; the prices and failure logs are the hub's.
     fn start_loop(&self, entry: &BackendEntry, toolsets: &[craft_anything_engine::Toolset], cfg: LoopConfig) -> Result<ApiConversation, ToolError> {
-        let mut slot = self.build_model(entry)?;
+        let slot = self.build_model(entry)?;
+        self.start_loop_with_slot(slot, toolsets, cfg)
+    }
+
+    fn start_loop_with_slot(&self, mut slot: ModelSlot, toolsets: &[craft_anything_engine::Toolset], cfg: LoopConfig) -> Result<ApiConversation, ToolError> {
         slot.max_turns = slot.max_turns.max(agent::BUILDER_MAX_TURNS);
         let host = Arc::new(EngineHost(self.engine.clone()));
         let cfg = LoopConfig { prices: self.config().prices.clone(), logs: self.failure_logs(), ..cfg };
