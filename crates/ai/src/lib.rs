@@ -1366,6 +1366,13 @@ impl AiHub {
     /// which gets no stored key (see [`AiHub::key_for`]).
     fn build_model_with_key(&self, e: &BackendEntry, explicit: Option<String>, stored: bool) -> Result<ModelSlot, ToolError> {
         let c = &e.config;
+        let local = runs_here(c);
+        // A detected local server may have been saved before its model list was ready (#3357).
+        // Keep it discoverable, but never send an empty model or pick a different one silently.
+        if local && c.model.trim().is_empty() {
+            return Err(ToolError::new(ErrorCode::BadSettings, format!("{} has no model selected.", c.name))
+                .with_remediation("Choose a model in Settings → AI, or run `craft-anything-cli ai model` with the AI name and model name."));
+        }
         let base = c.base_url.as_deref().filter(|b| !b.trim().is_empty());
         let mut tunnel = None;
         // Over ssh: forward a local port to the server as seen from the remote host.
@@ -1385,7 +1392,6 @@ impl AiHub {
             _ => None,
         };
         let base = tunneled_base.as_deref().or(base);
-        let local = runs_here(c);
         let limit = stream_limit(&e.options);
         let sends_effort = effort_in_use(c, Some(&e.options)).is_some();
         let with_limit = |mut o: openai::OpenAi| {
